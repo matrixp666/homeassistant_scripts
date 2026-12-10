@@ -24,7 +24,7 @@ PORT_FORWARD_WAIT_TIMEOUT = 30
 PORT_FORWARD_POLL_INTERVAL = 2
 PORT_FORWARD_SETTLE_SECONDS = 5
 
-BASE_URL = 'http://{0}:{1}'.format(HOME_ASSISTANT_IP, HOME_ASSISTANT_PORT)
+BASE_URL = f'http://{HOME_ASSISTANT_IP}:{HOME_ASSISTANT_PORT}'
 
 
 def get_days_left():
@@ -40,16 +40,15 @@ def get_days_left():
             with context.wrap_socket(sock, server_hostname=CERT_DOMAIN) as ssock:
                 cert = ssock.getpeercert()
     except ssl.SSLError as exc:
-        print('TLS handshake with {0}:{1} failed ({2}); assuming renewal is needed'.format(
-            CERT_DOMAIN, CERT_PORT, exc))
+        print(f'TLS handshake with {CERT_DOMAIN}:{CERT_PORT} failed ({exc}); assuming renewal is needed')
         return 0
     except (socket.timeout, OSError) as exc:
-        print('could not connect to {0}:{1}: {2}'.format(CERT_DOMAIN, CERT_PORT, exc))
+        print(f'could not connect to {CERT_DOMAIN}:{CERT_PORT}: {exc}')
         return None
 
     not_after = cert.get('notAfter')
     if not not_after:
-        print('certificate for {0}:{1} has no notAfter field'.format(CERT_DOMAIN, CERT_PORT))
+        print(f'certificate for {CERT_DOMAIN}:{CERT_PORT} has no notAfter field')
         return None
 
     # notAfter format as produced by OpenSSL, e.g. 'Jun  1 12:00:00 2024 GMT'
@@ -59,7 +58,7 @@ def get_days_left():
 
 def get_switch_state(session, headers):
     """Return the current state of the port forwarding switch."""
-    url = '{0}/api/states/{1}'.format(BASE_URL, SWITCH_ENTITY_ID)
+    url = f'{BASE_URL}/api/states/{SWITCH_ENTITY_ID}'
     response = session.get(url, headers=headers)
     response.raise_for_status()
     return response.json()['state']
@@ -68,10 +67,10 @@ def get_switch_state(session, headers):
 def set_port_forwarding(session, headers, turn_on):
     """Turn port forwarding on or off."""
     action = 'turn_on' if turn_on else 'turn_off'
-    url = '{0}/api/services/switch/{1}'.format(BASE_URL, action)
+    url = f'{BASE_URL}/api/services/switch/{action}'
     response = session.post(url, headers=headers, json={'entity_id': SWITCH_ENTITY_ID})
     response.raise_for_status()
-    print('port forwarding {0}'.format('on' if turn_on else 'off'))
+    print(f"port forwarding {'on' if turn_on else 'off'}")
 
 
 def wait_for_switch_state(session, headers, expected, timeout):
@@ -96,7 +95,7 @@ def renew_certificate(headers):
     session = requests.Session()
 
     state = get_switch_state(session, headers)
-    print('current state of port 80 forwarding: {0}'.format(state))
+    print(f'current state of port 80 forwarding: {state}')
 
     opened_by_us = False
     try:
@@ -106,7 +105,7 @@ def renew_certificate(headers):
 
             if not wait_for_switch_state(session, headers, 'on', PORT_FORWARD_WAIT_TIMEOUT):
                 raise RuntimeError(
-                    'port forwarding did not turn on within {0}s'.format(PORT_FORWARD_WAIT_TIMEOUT))
+                    f'port forwarding did not turn on within {PORT_FORWARD_WAIT_TIMEOUT}s')
             # give the router a moment to actually apply the forwarding rule
             # before certbot starts the ACME challenge on port 80
             time.sleep(PORT_FORWARD_SETTLE_SECONDS)
@@ -114,21 +113,23 @@ def renew_certificate(headers):
         subprocess.run(['sudo', 'certbot', 'renew'], check=True)
         print('updated cert with certbot')
 
-        subprocess.run(['sudo', 'systemctl', 'reload', 'nginx'], check=True)
-        print('reloaded nginx instance')
-
         subprocess.run(['sudo', 'systemctl', 'restart', 'nginx'], check=True)
         print('restarted nginx instance')
     finally:
         if opened_by_us:
-            # guarantee port forwarding is closed again, even on errors
-            set_port_forwarding(session, headers, turn_on=False)
+            # guarantee port forwarding is closed again, even on errors.
+            # swallow errors here so a failing turn_off does not mask the
+            # original exception that sent us into this finally block.
+            try:
+                set_port_forwarding(session, headers, turn_on=False)
+            except requests.exceptions.RequestException as exc:
+                print(f'WARNING: failed to turn off port forwarding: {exc}')
 
     print('finished updating cert')
 
 
 def main():
-    print('Starting lets encrypt update on {0}'.format(datetime.now()))
+    print(f'Starting lets encrypt update on {datetime.now()}')
 
     token = os.environ.get('HASS_TOKEN')
     if not token:
@@ -136,7 +137,7 @@ def main():
         return 1
 
     headers = {
-        'Authorization': 'Bearer {0}'.format(token),
+        'Authorization': f'Bearer {token}',
         'content-type': 'application/json',
     }
 
@@ -148,17 +149,17 @@ def main():
     if days_left < RENEW_THRESHOLD_DAYS:
         try:
             renew_certificate(headers)
-        except requests.RequestException as exc:
-            print('error talking to home assistant: {0}'.format(exc))
+        except requests.exceptions.RequestException as exc:
+            print(f'error talking to home assistant: {exc}')
             return 1
         except subprocess.CalledProcessError as exc:
-            print('command {0} failed with exit code {1}'.format(exc.cmd, exc.returncode))
+            print(f'command {exc.cmd} failed with exit code {exc.returncode}')
             return 1
         except RuntimeError as exc:
-            print('error during renewal: {0}'.format(exc))
+            print(f'error during renewal: {exc}')
             return 1
     else:
-        print('{0} days left before update of letsencrypt cert required.'.format(days_left))
+        print(f'{days_left} days left before update of letsencrypt cert required.')
 
     return 0
 
